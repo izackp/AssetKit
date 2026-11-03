@@ -26,6 +26,8 @@ public enum PNGSource {
         var gamut: Gamut
         var filename: String
         var kind: BitmapBody.Kind
+        /// The imageset's `template-rendering-intent`.
+        var renderingIntent: BitmapBody.RenderingIntent = .unspecified
     }
 
     static func renditions(bytes: Data, context: Context) throws -> [Rendition] {
@@ -38,6 +40,7 @@ public enum PNGSource {
             kind: context.kind,
             renditionName: context.filename
         )
+        body.renderingIntent = context.renderingIntent
         // Colorless 8-bit content (R = G = B in every pixel) is stored as
         // gray+alpha, 'GA8 ' in gray gamma 22 (IceCubes ActionIcon oracle:
         // an RGBA source of black + alpha compiles to Encoding Gray, cs 2).
@@ -62,21 +65,23 @@ public enum PNGSource {
         // 8-bit one. Neutral tinted entries are excepted: they become the
         // GA8/GA16 pair through ImageRenderer.tintedRenditions.
         if let wide = decoded.extendedRGBA16, !tinted || colorless == nil {
+            var wideBody = BitmapBody(
+                width: decoded.width,
+                height: decoded.height,
+                pixelsBGRA: wide,
+                colorSpaceID: 4,
+                kind: context.kind,
+                pixelFormat: .argb16,
+                renditionName: context.filename
+            )
+            wideBody.renderingIntent = context.renderingIntent
             out.append(Rendition(
                 name: context.assetName,
                 idiom: context.idiom,
                 scale: context.scale,
                 appearance: context.appearance,
                 gamut: .displayP3,
-                body: .bitmap(BitmapBody(
-                    width: decoded.width,
-                    height: decoded.height,
-                    pixelsBGRA: wide,
-                    colorSpaceID: 4,
-                    kind: context.kind,
-                    pixelFormat: .argb16,
-                    renditionName: context.filename
-                ))
+                body: .bitmap(wideBody)
             ))
         }
         return out

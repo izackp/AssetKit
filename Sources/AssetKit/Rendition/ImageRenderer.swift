@@ -12,6 +12,13 @@ enum ImageRenderer {
         heicDecoder: any HEICDecoder
     ) throws -> [Rendition] {
         var out: [Rendition] = []
+        let properties = set.contents.properties
+        let intent: BitmapBody.RenderingIntent = switch properties?.templateRenderingIntent {
+        case "template": .template
+        case "original": .original
+        case "automatic": .automatic
+        default: .unspecified
+        }
         for image in set.contents.images {
             guard let filename = image.filename, !filename.isEmpty else { continue }
             let src = set.directory.appendingPathComponent(filename)
@@ -32,7 +39,8 @@ enum ImageRenderer {
                     appearance: appearance,
                     gamut: image.displayGamut ?? .sRGB,
                     filename: filename,
-                    kind: .image
+                    kind: .image,
+                    renderingIntent: intent
                 )
                 out.append(contentsOf: try PNGSource.renditions(bytes: bytes, context: ctx))
             case .svg:
@@ -72,14 +80,6 @@ enum ImageRenderer {
                     decoder: heicDecoder
                 ))
             case .pdf:
-                let properties = set.contents.properties
-                let intent: BitmapBody.RenderingIntent = switch properties?
-                    .templateRenderingIntent {
-                case "template": .template
-                case "original": .original
-                case "automatic": .automatic
-                default: .unspecified
-                }
                 let ctx = PDFSource.Context(
                     assetName: set.name,
                     idiom: image.idiom,

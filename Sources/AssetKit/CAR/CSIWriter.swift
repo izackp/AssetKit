@@ -53,20 +53,26 @@ enum CSIWriter {
         // NNW oracle: preserving original-intent sets 0x104, non-preserving
         // ones 0x4, faviconTemplateImage (automatic) 0x14, disclosure
         // (template) 0xc; SVG imagesets keep 0x114 (unspecified intent
-        // behaves as automatic). PNG / appicon bitmaps are unchanged.
+        // behaves as automatic).
+        //
+        // Native image bitmaps carry the same intent bits on their own, so
+        // the category bit is the automatic intent: an Xcode-built car keys
+        // template PNG toolbar images (GA8) 0x8 and other PNGs 0x10. Without
+        // 0x8 UIKit draws a template PNG in its original colors, untinted in
+        // a tab bar. App icons stay 0x0.
+        let intentBits: UInt32
+        switch body.renderingIntent {
+        case .template: intentBits = 0x8
+        case .original: intentBits = 0x0
+        case .automatic, .unspecified: intentBits = 0x10
+        }
         let renditionFlags: UInt32
         if body.derivedFromVector {
-            let intentBits: UInt32
-            switch body.renderingIntent {
-            case .template: intentBits = 0x8
-            case .original: intentBits = 0x0
-            case .automatic, .unspecified: intentBits = 0x10
-            }
             renditionFlags = 0x4
                 | intentBits
                 | (body.preservesVectorRepresentation ? 0x100 : 0)
         } else {
-            renditionFlags = (body.kind == .image) ? 0x10 : 0x00
+            renditionFlags = (body.kind == .image) ? intentBits : 0x00
         }
 
         let header = CSIHeader.encode(

@@ -140,12 +140,55 @@ struct PDFSourceTests {
         )
         let svgFlags = flagsOf(CSIWriter.bitmap(name: "Svg", body: svgBody, scaleFactor: 100))
         #expect(svgFlags == 0x114, "existing SVG behavior must not change")
-        // PNG images keep the plain category bit.
-        let pngBody = BitmapBody(
-            width: 4, height: 4, pixelsBGRA: [UInt8](repeating: 0, count: 64),
-            colorSpaceID: 1, kind: .image, renditionName: "Icon.png"
+        // PNG images carry the intent bits alone (Xcode-built car: template
+        // toolbar PNGs 0x8, others 0x10); app icons stay 0.
+        let pngCases: [(BitmapBody.Kind, BitmapBody.RenderingIntent, UInt32)] = [
+            (.image, .unspecified, 0x10),
+            (.image, .automatic, 0x10),
+            (.image, .template, 0x08),
+            (.image, .original, 0x00),
+            (.appIcon, .unspecified, 0x00),
+        ]
+        for (kind, intent, expected) in pngCases {
+            var pngBody = BitmapBody(
+                width: 4, height: 4, pixelsBGRA: [UInt8](repeating: 0, count: 64),
+                colorSpaceID: 1, kind: kind, renditionName: "Icon.png"
+            )
+            pngBody.renderingIntent = intent
+            let flags = flagsOf(CSIWriter.bitmap(name: "Icon", body: pngBody, scaleFactor: 100))
+            #expect(flags == expected, "flags for PNG kind=\(kind) intent=\(intent)")
+        }
+    }
+
+    @Test("PNG imagesets pass their template-rendering-intent to every rendition")
+    func pngImagesetIntent() async throws {
+        let fm = FileManager.default
+        let catalog = fm.temporaryDirectory.appendingPathComponent("PngIntent-\(UUID()).xcassets")
+        let set = catalog.appendingPathComponent("Tab.imageset")
+        try fm.createDirectory(at: set, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: catalog) }
+        // 1x1 opaque black RGBA PNG.
+        let png: [UInt8] = [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0x60, 0x60, 0xF8,
+            0x0F, 0x00, 0x01, 0x04, 0x01, 0x00, 0x5F, 0xE5, 0xC3, 0x4B, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+            0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ]
+        try Data(png).write(to: set.appendingPathComponent("Tab.png"))
+        try Data("""
+        {"images":[{"filename":"Tab.png","idiom":"universal","scale":"1x"}],
+         "info":{"author":"xcode","version":1},
+         "properties":{"template-rendering-intent":"template"}}
+        """.utf8).write(to: set.appendingPathComponent("Contents.json"))
+        let loaded = try #require(try await CatalogLoader().load(catalog: catalog).imageSets.first)
+        let renditions = try ImageRenderer.renditions(
+            for: loaded, svgRasterizer: StubSVGRasterizer(),
+            pdfRasterizer: StubPDFRasterizer(), heicDecoder: StubHEICDecoder()
         )
-        #expect(flagsOf(CSIWriter.bitmap(name: "Icon", body: pngBody, scaleFactor: 100)) == 0x10)
+        let body = try #require(renditions.first.flatMap(bitmapBody))
+        #expect(body.renderingIntent == .template)
+        #expect(flagsOf(CSIWriter.bitmap(name: "Tab", body: body, scaleFactor: 100)) == 0x08)
     }
 
     // MARK: - BITMAPKEYS
