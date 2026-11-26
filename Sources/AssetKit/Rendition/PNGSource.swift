@@ -32,6 +32,10 @@ public enum PNGSource {
 
     static func renditions(bytes: Data, context: Context) throws -> [Rendition] {
         let decoded = try decodeBGRA(bytes)
+        // An imageset entry without a scale compiles at 1x (Xcode 26.6 actool
+        // on Capture QR: capture-logo-txt.png, register-1.png and the other
+        // unscaled PNG imagesets are keyed Scale 1). App icons keep theirs.
+        let scale = context.scale ?? (context.kind == .image ? .x1 : nil)
         var body = BitmapBody(
             width: decoded.width,
             height: decoded.height,
@@ -56,7 +60,7 @@ public enum PNGSource {
         var out = [Rendition(
             name: context.assetName,
             idiom: context.idiom,
-            scale: context.scale,
+            scale: scale,
             appearance: context.appearance,
             gamut: context.gamut,
             body: .bitmap(body)
@@ -78,7 +82,7 @@ public enum PNGSource {
             out.append(Rendition(
                 name: context.assetName,
                 idiom: context.idiom,
-                scale: context.scale,
+                scale: scale,
                 appearance: context.appearance,
                 gamut: .displayP3,
                 body: .bitmap(wideBody)
@@ -150,10 +154,47 @@ public enum PNGSource {
     }
 
     /// A Display P3 ICC profile, recognised by its iCCP name (Apple tools
-    /// write "kCGColorSpaceDisplayP3"; Photoshop and others "Display P3").
+    /// write "kCGColorSpaceDisplayP3"; Photoshop and others "Display P3") or,
+    /// for a profile with a generic name, by its colorants. macOS screenshots
+    /// and iPhone captures carry a profile named "ICC Profile" (its desc tag
+    /// reads "Display") whose primaries are Display P3's; Xcode 26.6 gives
+    /// such sources the wide-gamut rendition (Capture QR register-1.png).
     static func isDisplayP3(_ profile: PNG.ColorProfile?) -> Bool {
-        guard let name = profile?.name.lowercased() else { return false }
-        return name.contains("displayp3") || name.contains("display p3")
+        guard let profile else { return false }
+        let name = profile.name.lowercased()
+        if name.contains("displayp3") || name.contains("display p3") { return true }
+        return hasDisplayP3Colorants(profile.profile)
+    }
+
+    /// True when the ICC profile's rXYZ, gXYZ and bXYZ tags are Display P3's
+    /// primaries adapted to D50 (0.5151 0.2412 -0.0011, 0.2920 0.6922 0.0419,
+    /// 0.1571 0.0665 0.7841) within 0.01 each.
+    static func hasDisplayP3Colorants(_ icc: [UInt8]) -> Bool {
+        func u32(_ at: Int) -> Int? {
+            guard at >= 0, at + 4 <= icc.count else { return nil }
+            return Int(icc[at]) << 24 | Int(icc[at + 1]) << 16 | Int(icc[at + 2]) << 8 | Int(icc[at + 3])
+        }
+        func s15(_ at: Int) -> Double? {
+            guard let raw = u32(at) else { return nil }
+            return Double(Int32(truncatingIfNeeded: raw)) / 65536
+        }
+        guard let count = u32(128), count < 1000 else { return false }
+        let expected: [String: [Double]] = [
+            "rXYZ": [0.5151, 0.2412, -0.0011],
+            "gXYZ": [0.2920, 0.6922, 0.0419],
+            "bXYZ": [0.1571, 0.0665, 0.7841],
+        ]
+        var matched = 0
+        for index in 0..<count {
+            let entry = 132 + index * 12
+            guard let sig = u32(entry), let offset = u32(entry + 4), let size = u32(entry + 8), size >= 20 else { continue }
+            let tag = String(decoding: icc[entry..<entry + 4], as: UTF8.self)
+            guard let want = expected[tag], sig != 0 else { continue }
+            let got = (0..<3).compactMap { s15(offset + 8 + 4 * $0) }
+            guard got.count == 3, zip(got, want).allSatisfy({ abs($0 - $1) < 0.01 }) else { return false }
+            matched += 1
+        }
+        return matched == 3
     }
 
     /// P3 pixels to premultiplied extended-sRGB half floats (R, G, B, A).

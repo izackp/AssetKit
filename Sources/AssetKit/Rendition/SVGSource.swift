@@ -72,6 +72,28 @@ enum SVGSource {
                     underlying: String(describing: error)
                 )
             }
+            var bitmapBody = BitmapBody(
+                width: rw,
+                height: rh,
+                pixelsBGRA: rgba,
+                colorSpaceID: Gamut.sRGB.colorSpaceID,
+                kind: .image,
+                derivedFromVector: true,
+                // Reference uses the source SVG filename for every
+                // variant (vector + raster), not a synthetic per-scale
+                // name.
+                renditionName: context.filename
+            )
+            // Colorless content (R = G = B in every pixel) is stored as
+            // gray+alpha, 'GA8 ' in gray gamma 22, as for PNG sources
+            // (Xcode 26.6 actool on Capture QR: launch-bg-overlay.svg,
+            // intercom-chat's Vector.svg and the grey BGSplash pattern are
+            // Encoding Gray; the coloured logos stay ARGB).
+            if let gray = PNGSource.grayAlpha(premultipliedBGRA: rgba) {
+                bitmapBody.pixelsBGRA = gray
+                bitmapBody.pixelFormat = .gray8
+                bitmapBody.colorSpaceID = 2
+            }
             out.append(Rendition(
                 name: context.assetName,
                 idiom: context.idiom,
@@ -84,18 +106,7 @@ enum SVGSource {
                 // colour management. If P3-faithful SVG rendering matters,
                 // that's a rasteriser-level concern handled by injection.
                 gamut: .sRGB,
-                body: .bitmap(BitmapBody(
-                    width: rw,
-                    height: rh,
-                    pixelsBGRA: rgba,
-                    colorSpaceID: Gamut.sRGB.colorSpaceID,
-                    kind: .image,
-                    derivedFromVector: true,
-                    // Reference uses the source SVG filename for every
-                    // variant (vector + raster), not a synthetic per-scale
-                    // name.
-                    renditionName: context.filename
-                ))
+                body: .bitmap(bitmapBody)
             ))
         }
         return out
