@@ -27,20 +27,46 @@ enum CSIWriter {
         case .gray16: colorSpace = 6
         case .argb16: colorSpace = 4
         }
+        // actool compresses imageset bitmaps with deepmap2 and app icons with LZFSE.
+        let deepmap2: Deepmap2.Format?
+        switch (body.kind, body.pixelFormat) {
+        case (.image, .bgra8): deepmap2 = .bgra8
+        case (.image, .gray8): deepmap2 = .gray8
+        case (.image, .argb16): deepmap2 = .rgbaHalf
+        default: deepmap2 = nil
+        }
+        let opaque = body.isOpaque
+        // The 1007 stride: LZFSE rows are stored unpadded, so it is their exact width.
+        // A deepmap2 rendition records the row width of actool's drawing buffer, 32-byte
+        // aligned: 4 bytes per pixel for color and gray-with-alpha (gray content is
+        // drawn as RGBA), 8 for RGBW, 2 for opaque gray (Capture QR oracle: 50 of 50).
+        let bytesPerRow: UInt32
+        switch deepmap2 {
+        case nil: bytesPerRow = body.width * body.pixelFormat.bytesPerPixel
+        case .rgbaHalf?: bytesPerRow = (body.width * 8 + 31) & ~31
+        case .gray8? where opaque: bytesPerRow = (body.width * 2 + 31) & ~31
+        default: bytesPerRow = (body.width * 4 + 31) & ~31
+        }
         let tvl = CSITVL.encode([
             .bitmapDescriptor(width: body.width, height: body.height),
             .destRect(width: body.width, height: body.height),
             .sliceScale,
             .bitmapFlag,
-            .bytesPerRow(width: body.width, bytesPerPixel: body.pixelFormat.bytesPerPixel),
+            .bytesPerRow(width: bytesPerRow, bytesPerPixel: 1),
         ])
-        let payload = MLECBody.encode(
-            width: body.width,
-            height: body.height,
-            bytesPerPixel: body.pixelFormat.bytesPerPixel,
-            opaque: body.isOpaque,
-            pixels: body.pixelsBGRA
-        )
+        let payload: Data
+        if let deepmap2 {
+            payload = MLECBody.encodeDeepmap2(
+                width: body.width, height: body.height, format: deepmap2, opaque: opaque, pixels: body.pixelsBGRA)
+        } else {
+            payload = MLECBody.encode(
+                width: body.width,
+                height: body.height,
+                bytesPerPixel: body.pixelFormat.bytesPerPixel,
+                opaque: opaque,
+                pixels: body.pixelsBGRA
+            )
+        }
 
         // Native-bitmap category bit (0x10): set for `.image`, cleared for
         // `.appIcon`.

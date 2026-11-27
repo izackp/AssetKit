@@ -28,7 +28,8 @@ enum BitmapKeys {
         /// The catalog's KEYFORMAT. Its length drives hdrSize/keyLen/size.
         var keyFormat: [AttributeID]
         /// Per KEYFORMAT position: the OR of `1 << token` over the asset's
-        /// renditions. Tokens of 32 or more have no bit and are skipped.
+        /// renditions. Tokens of 32 or more have no bit and are skipped, except the
+        /// device subtypes Apple maps to a bit of their own.
         var masks: [UInt32]
 
         var keyTokenCount: Int { keyFormat.count }
@@ -90,13 +91,21 @@ enum BitmapKeys {
             }
         }
         guard hasDescribableRendition else { return nil }
+        // Device subtypes are numbers like 1792, past the 32 bits; Apple gives each a bit of
+        // its own. Capture QR's AppIcon (a subtype-1792 iPad Pro icon, Xcode 26.6 and
+        // `assetutil -U`): 0x10001.
+        let subtypeBits: [UInt32: UInt32] = [1792: 16]
 
         var masks = [UInt32](repeating: 0, count: keyFormat.count)
         for rendition in renditions {
             let key = RenditionKey(rendition: rendition).encode(format: keyFormat)
             for index in masks.indices {
                 let token = UInt32(key[key.startIndex + index * 2]) | UInt32(key[key.startIndex + index * 2 + 1]) << 8
-                if token < 32 { masks[index] |= 1 << token }
+                if token < 32 {
+                    masks[index] |= 1 << token
+                } else if keyFormat[index] == .subtype, let bit = subtypeBits[token] {
+                    masks[index] |= 1 << bit
+                }
             }
         }
         return Descriptor(keyFormat: keyFormat, masks: masks)

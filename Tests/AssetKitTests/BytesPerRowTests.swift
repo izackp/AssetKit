@@ -31,11 +31,29 @@ struct BytesPerRowTests {
         #expect(stride(in: CSIWriter.symbolPacked(body: body, scaleFactor: 100)) == 236)
     }
 
-    @Test("BGRA bitmap of width 3 carries stride 12, not 16")
+    @Test("LZFSE (app icon) BGRA bitmap of width 3 carries stride 12, not 16")
     func bitmapStride() throws {
         let body = BitmapBody(
             width: 3, height: 2, pixelsBGRA: [UInt8](repeating: 0, count: 3 * 2 * 4), colorSpaceID: 1,
-            kind: .image, renditionName: "x.png")
+            kind: .appIcon, renditionName: "x.png")
         #expect(stride(in: CSIWriter.bitmap(name: "x", body: body, scaleFactor: 100)) == 12)
+    }
+
+    /// A deepmap2 image records actool's 32-byte-aligned drawing-buffer stride
+    /// (Capture QR oracle: 193 px ARGB 800, 573 px GA8 2304, 10 px opaque GA8 32).
+    @Test("Deepmap2 image strides are 32-byte aligned")
+    func deepmap2Stride() throws {
+        func csi(_ w: UInt32, _ format: BitmapBody.PixelFormat, alpha: UInt8) -> Data {
+            let bpp = Int(format.bytesPerPixel)
+            var px = [UInt8](repeating: 0, count: Int(w) * bpp)
+            if format == .gray8 { for i in Swift.stride(from: 1, to: px.count, by: 2) { px[i] = alpha } }
+            if format == .bgra8 { for i in Swift.stride(from: 3, to: px.count, by: 4) { px[i] = alpha } }
+            var body = BitmapBody(width: w, height: 1, pixelsBGRA: px, colorSpaceID: 1, kind: .image, renditionName: "x.png")
+            body.pixelFormat = format
+            return CSIWriter.bitmap(name: "x", body: body, scaleFactor: 100)
+        }
+        #expect(stride(in: csi(193, .bgra8, alpha: 128)) == 800)
+        #expect(stride(in: csi(573, .gray8, alpha: 128)) == 2304)
+        #expect(stride(in: csi(10, .gray8, alpha: 255)) == 32)
     }
 }

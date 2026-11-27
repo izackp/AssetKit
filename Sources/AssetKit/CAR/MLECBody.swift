@@ -29,6 +29,57 @@ import Foundation
 /// confirm the four-chunk split for 1024-row icons; CoreUI also accepts a
 /// single chunk, but App Store processing compares against actool's shape.
 enum MLECBody {
+    /// MLEC body with deepmap2-compressed pixels (compression 11), as actool writes
+    /// image bitmaps:
+    ///
+    ///   MLEC, flags (bit 0: KCBC chunks follow; bit 1: opaque), u32 11, then either
+    ///   u32 length + one dmp2 container, or u32 chunk count + KCBC chunks each
+    ///   holding the dmp2 container of its rows.
+    ///
+    /// actool chunks an image taller than 4 MiB of 4-byte rows (2^22 / (width * 4)
+    /// rows per chunk, whatever the pixel format; Capture QR oracle: 1224 rows at
+    /// width 856, 816 at 1284, 374 at 2798).
+    static func encodeDeepmap2(
+        width: UInt32,
+        height: UInt32,
+        format: Deepmap2.Format,
+        opaque: Bool,
+        pixels: [UInt8]
+    ) -> Data {
+        let w = Int(width), h = Int(height)
+        let rowsPerChunk = max(1, (1 << 22) / (w * 4))
+        let rowBytes = w * format.bytesPerPixel
+        var out = ByteWriter()
+        out.writeFourCC("MLEC")
+        if h <= rowsPerChunk {
+            let dmp2 = Deepmap2.encode(pixels: pixels, width: w, height: h, format: format)
+            out.writeLE(UInt32(opaque ? 2 : 0))
+            out.writeLE(UInt32(11))
+            out.writeLE(UInt32(dmp2.count))
+            out.write(dmp2)
+            return out.data
+        }
+        var chunks: [(rows: Int, payload: [UInt8])] = []
+        var row = 0
+        while row < h {
+            let rows = min(rowsPerChunk, h - row)
+            let slice = Array(pixels[(row * rowBytes)..<((row + rows) * rowBytes)])
+            chunks.append((rows, Deepmap2.encode(pixels: slice, width: w, height: rows, format: format)))
+            row += rows
+        }
+        out.writeLE(UInt32(opaque ? 3 : 1))
+        out.writeLE(UInt32(11))
+        out.writeLE(UInt32(chunks.count))
+        for chunk in chunks {
+            out.writeFourCC("KCBC")
+            out.writeZeros(8)
+            out.writeLE(UInt32(chunk.rows))
+            out.writeLE(UInt32(chunk.payload.count))
+            out.write(chunk.payload)
+        }
+        return out.data
+    }
+
     static func encode(
         width: UInt32,
         height: UInt32,
