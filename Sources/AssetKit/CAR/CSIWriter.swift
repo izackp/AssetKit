@@ -78,8 +78,9 @@ enum CSIWriter {
         // automatic/unspecified 0x10, original none). Verified against the
         // NNW oracle: preserving original-intent sets 0x104, non-preserving
         // ones 0x4, faviconTemplateImage (automatic) 0x14, disclosure
-        // (template) 0xc; SVG imagesets keep 0x114 (unspecified intent
-        // behaves as automatic).
+        // (template) 0xc. SVG imagesets follow the same rule (Xcode 26.6,
+        // Capture QR: 0x114 when preserving, 0x14 when not; unspecified
+        // intent behaves as automatic).
         //
         // Native image bitmaps carry the same intent bits on their own, so
         // the category bit is the automatic intent: an Xcode-built car keys
@@ -98,7 +99,11 @@ enum CSIWriter {
                 | intentBits
                 | (body.preservesVectorRepresentation ? 0x100 : 0)
         } else {
-            renditionFlags = (body.kind == .image) ? intentBits : 0x00
+            // A PNG in a preserving imageset carries 0x100 as well (Xcode 26.6,
+            // Capture QR capture-logo-txt.png: 0x110).
+            renditionFlags = (body.kind == .image)
+                ? intentBits | (body.preservesVectorRepresentation ? 0x100 : 0)
+                : 0x00
         }
 
         let header = CSIHeader.encode(

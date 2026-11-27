@@ -28,6 +28,8 @@ public enum PNGSource {
         var kind: BitmapBody.Kind
         /// The imageset's `template-rendering-intent`.
         var renderingIntent: BitmapBody.RenderingIntent = .unspecified
+        /// The imageset's `preserves-vector-representation`.
+        var preservesVectorRepresentation: Bool = false
     }
 
     static func renditions(bytes: Data, context: Context) throws -> [Rendition] {
@@ -45,6 +47,7 @@ public enum PNGSource {
             renditionName: context.filename
         )
         body.renderingIntent = context.renderingIntent
+        body.preservesVectorRepresentation = context.preservesVectorRepresentation
         // Colorless 8-bit content (R = G = B in every pixel) is stored as
         // gray+alpha, 'GA8 ' in gray gamma 22 (IceCubes ActionIcon oracle:
         // an RGBA source of black + alpha compiles to Encoding Gray, cs 2).
@@ -79,6 +82,7 @@ public enum PNGSource {
                 renditionName: context.filename
             )
             wideBody.renderingIntent = context.renderingIntent
+            wideBody.preservesVectorRepresentation = context.preservesVectorRepresentation
             out.append(Rendition(
                 name: context.assetName,
                 idiom: context.idiom,

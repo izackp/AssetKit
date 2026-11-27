@@ -195,7 +195,7 @@ struct BitmapBody: Sendable {
     /// `derivedFromVector` this selects the CSI renditionFlags 0x100 bit:
     /// PDF bitmaps of a preserving imageset carry 0x104, a non-preserving
     /// one plain 0x4 (NNW oracle). SVG sources always preserve.
-    var preservesVectorRepresentation: Bool = true
+    var preservesVectorRepresentation: Bool = false
     /// The imageset's `template-rendering-intent`. Encoded into the CSI
     /// renditionFlags low bits of vector-rasterised bitmaps (template 0x8,
     /// automatic/unspecified 0x10, original none — NNW oracle: disclosure
@@ -284,4 +284,9 @@ struct PreservedSourceBody: Sendable {
     /// CSI header's 128-char name field; actool uses the filename here, not
     /// the asset name.
     var renditionName: String
+    /// SVG: the imageset's `preserves-vector-representation`, which keys the
+    /// source as a PDF's is keyed (Xcode 26.6 actool, Capture QR: BGSplash and
+    /// the logos without it sit at part 181 with no scale, intercom-chat with
+    /// it at part 42, scale 1).
+    var preservesVector: Bool = true
 }

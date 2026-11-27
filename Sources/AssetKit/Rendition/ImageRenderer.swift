@@ -40,7 +40,8 @@ enum ImageRenderer {
                     gamut: image.displayGamut ?? .sRGB,
                     filename: filename,
                     kind: .image,
-                    renderingIntent: intent
+                    renderingIntent: intent,
+                    preservesVectorRepresentation: properties?.preservesVectorRepresentation ?? false
                 )
                 out.append(contentsOf: try PNGSource.renditions(bytes: bytes, context: ctx))
             case .svg:
@@ -48,7 +49,8 @@ enum ImageRenderer {
                     assetName: set.name,
                     idiom: image.idiom,
                     appearance: appearance,
-                    filename: filename
+                    filename: filename,
+                    preservesVectorRepresentation: properties?.preservesVectorRepresentation ?? false
                 )
                 out.append(contentsOf: try SVGSource.renditions(
                     bytes: bytes,

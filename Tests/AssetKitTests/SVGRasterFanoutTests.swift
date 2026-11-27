@@ -21,7 +21,10 @@ struct SVGRasterFanoutTests {
             if case .preservedSource = $0.body { return true } else { return false }
         }
         #expect(vector.count == 1)
-        #expect(vector.first?.scale == .x1, "vector source rendition packs into the scale=1 slot per ADR 0002")
+        // The fixture imageset does not preserve the vector: like a non-preserving PDF,
+        // the source has no scale (Xcode 26.6 actool; a preserving one packs into the
+        // scale=1 slot per ADR 0002).
+        #expect(vector.first?.scale == nil, "a non-preserving SVG source has no scale")
 
         let bitmaps = svgRenditions.filter {
             if case .bitmap = $0.body { return true } else { return false }

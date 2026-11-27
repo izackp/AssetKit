@@ -146,7 +146,8 @@ struct RenditionKey: Hashable, Sendable {
                 // Imageset SVG lives on the vector-source part; the rasters
                 // sit on Part.image. Icon Composer layers have no rasters, so
                 // the vector itself is keyed as Part.image (oracle 181).
-                self.part = rendition.iconComposerSource
+                // A non-preserving imageset keys it like a non-preserving PDF.
+                self.part = rendition.iconComposerSource || !body.preservesVector
                     ? Part.image.rawValue
                     : Part.vectorSource.rawValue
             case .pdf(let preservesVector):

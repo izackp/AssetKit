@@ -51,14 +51,12 @@ enum ColorRenderer {
             guard let components = entry.color.components else {
                 throw XCAssetCompilerError.invalidColorComponent("missing components in \(set.name)")
             }
-            let gamut: Gamut = {
-                if let declared = entry.displayGamut { return declared }
-                switch entry.color.colorSpace {
-                case "display-p3": return .displayP3
-                default: return .sRGB
-                }
-            }()
-            let colorSpaceID = COLRColorSpace(colorSpace: entry.color.colorSpace, gamut: gamut).rawValue
+            // The key's gamut comes from a declared display-gamut only: a display-p3 color
+            // with none is keyed for every gamut (Xcode 26.6 actool, Capture QR's
+            // AccentColor dark variant; the COLR body still records Display P3).
+            let gamut: Gamut = entry.displayGamut ?? .sRGB
+            let spaceGamut: Gamut = entry.displayGamut ?? (entry.color.colorSpace == "display-p3" ? .displayP3 : .sRGB)
+            let colorSpaceID = COLRColorSpace(colorSpace: entry.color.colorSpace, gamut: spaceGamut).rawValue
             let body: ColorBody
             if components.isGray {
                 let (white, alpha) = try components.asGrayDoubles()

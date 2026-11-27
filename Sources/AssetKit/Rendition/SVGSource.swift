@@ -11,6 +11,8 @@ enum SVGSource {
         var idiom: Idiom
         var appearance: Appearance?
         var filename: String
+        /// The imageset's `preserves-vector-representation`.
+        var preservesVectorRepresentation: Bool = false
     }
 
     static func renditions(
@@ -32,13 +34,15 @@ enum SVGSource {
             // Reference packs the vector source into the scale=1 slot
             // regardless of file naming; see ADR 0002 and
             // docs/coreui-970-format.md §7.
-            scale: .x1,
+            // Not preserved: no scale, like a non-preserving PDF (Xcode 26.6).
+            scale: context.preservesVectorRepresentation ? .x1 : nil,
             appearance: context.appearance,
             gamut: nil,
             body: .preservedSource(PreservedSourceBody(
                 format: .svg,
                 sourceData: bytes,
-                renditionName: context.filename
+                renditionName: context.filename,
+                preservesVector: context.preservesVectorRepresentation
             ))
         ))
 
@@ -84,6 +88,9 @@ enum SVGSource {
                 // name.
                 renditionName: context.filename
             )
+            // 0x100 in the rasters' flags only when the imageset preserves the
+            // vector (Xcode 26.6: 0x14 without it, 0x114 with it).
+            bitmapBody.preservesVectorRepresentation = context.preservesVectorRepresentation
             // Colorless content (R = G = B in every pixel) is stored as
             // gray+alpha, 'GA8 ' in gray gamma 22, as for PNG sources
             // (Xcode 26.6 actool on Capture QR: launch-bg-overlay.svg,

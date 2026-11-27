@@ -132,14 +132,16 @@ struct PDFSourceTests {
             let flags = flagsOf(CSIWriter.bitmap(name: bitmap.name, body: body, scaleFactor: 100))
             #expect(flags == expected, "flags for preserves=\(preserves) intent=\(intent)")
         }
-        // SVG sources keep their verified flags: 0x10 category + 0x104.
-        let svgBody = BitmapBody(
+        // SVG rasters follow the same rule (Xcode 26.6, Capture QR): 0x114 when the
+        // imageset preserves the vector, 0x14 when not.
+        var svgBody = BitmapBody(
             width: 4, height: 4, pixelsBGRA: [UInt8](repeating: 0, count: 64),
             colorSpaceID: 1, kind: .image, derivedFromVector: true,
             renditionName: "Svg.svg"
         )
-        let svgFlags = flagsOf(CSIWriter.bitmap(name: "Svg", body: svgBody, scaleFactor: 100))
-        #expect(svgFlags == 0x114, "existing SVG behavior must not change")
+        #expect(flagsOf(CSIWriter.bitmap(name: "Svg", body: svgBody, scaleFactor: 100)) == 0x14)
+        svgBody.preservesVectorRepresentation = true
+        #expect(flagsOf(CSIWriter.bitmap(name: "Svg", body: svgBody, scaleFactor: 100)) == 0x114)
         // PNG images carry the intent bits alone (Xcode-built car: template
         // toolbar PNGs 0x8, others 0x10); app icons stay 0.
         let pngCases: [(BitmapBody.Kind, BitmapBody.RenderingIntent, UInt32)] = [
@@ -158,6 +160,13 @@ struct PDFSourceTests {
             let flags = flagsOf(CSIWriter.bitmap(name: "Icon", body: pngBody, scaleFactor: 100))
             #expect(flags == expected, "flags for PNG kind=\(kind) intent=\(intent)")
         }
+        // A PNG in a preserving imageset adds 0x100 (Xcode 26.6, capture-logo-txt.png: 0x110).
+        var preserved = BitmapBody(
+            width: 4, height: 4, pixelsBGRA: [UInt8](repeating: 0, count: 64),
+            colorSpaceID: 1, kind: .image, renditionName: "Icon.png"
+        )
+        preserved.preservesVectorRepresentation = true
+        #expect(flagsOf(CSIWriter.bitmap(name: "Icon", body: preserved, scaleFactor: 100)) == 0x110)
     }
 
     @Test("PNG imagesets pass their template-rendering-intent to every rendition")
