@@ -11,9 +11,13 @@ struct Rendition: Sendable {
         /// keyed per (scale, cached size).
         case symbolVector(SymbolVectorBody)
         case symbolCached(SymbolCachedBody)
-        /// Per-scale atlas holding the cached bitmaps of one symbol
-        /// (ZZZZPackedAsset, element 9 / part 181).
-        case symbolPacked(SymbolPackedBody)
+        /// A packed image: the bitmap (or symbol cache entry) whose pixels moved
+        /// into an atlas, keyed as before and linked to its place in the atlas
+        /// (CSI layout 1003). Only `AtlasPacker` makes these.
+        indirect case packedLink(PackedLinkBody)
+        /// An atlas of packed images (ZZZZPackedAsset, element 9 / part 181, CSI
+        /// layout 1004). Only `AtlasPacker` makes these.
+        case packedAtlas(PackedAtlasBody)
         case namedGradient(NamedGradientBody)
         case iconGroup(IconGroupBody)
         case iconImageStack(IconImageStackBody)
@@ -54,7 +58,7 @@ struct SymbolVectorBody: Sendable {
     var glyphWeight: UInt16
     /// Glyph-size key token: 1 Small, 2 Medium, 3 Large.
     var glyphSize: UInt16
-    /// Name-identifier token (CRC32 of the asset name & 0xFFFF).
+    /// Name-identifier token (`FacetKeys.nameHash` of the asset name).
     var identifier: UInt16
     /// Font metrics at the 17 pt reference size, from the template Guides
     /// (baseline below the drawing bottom, cap height, side margins),
@@ -73,9 +77,9 @@ struct SymbolVectorBody: Sendable {
     var renditionName: String
 }
 
-/// Pre-rasterised symbol cache entry (part 181, CSI layout 1003,
-/// pixelFormat 'GA8 ', no inline pixels — CoreUI resolves the pixel data
-/// through the TVL-1010 link to the packed atlas).
+/// Pre-rasterised symbol cache entry (part 181, pixelFormat 'GA8 ', flags
+/// 0x04). actool always packs these (`AtlasPacker`): the car holds a CSI
+/// layout 1003 link and the pixels sit in a deployment-target-5 atlas.
 struct SymbolCachedBody: Sendable {
     var glyphWeight: UInt16
     var glyphSize: UInt16
@@ -84,25 +88,51 @@ struct SymbolCachedBody: Sendable {
     var identifier: UInt16
     var width: UInt32
     var height: UInt32
-    /// Placement inside the (unemitted) packed atlas.
-    var atlasX: UInt32 = 0
-    var atlasY: UInt32 = 0
+    /// Interleaved gray+alpha bytes (gray plane zero: template glyphs are
+    /// black; alpha carries the coverage).
+    var pixelsGA: [UInt8]
     /// RenditionName for the CSI name field (the template SVG filename).
     var renditionName: String
 }
 
-/// Per-scale symbol cache atlas (CoreUI element 9 / part 181, CSI layout
-/// 1004, 'GA8 ' pixels as a dmp2 record — the same pixel encoding as
-/// bitmap renditions).
-struct SymbolPackedBody: Sendable {
+/// A packed image (CSI layout 1003): the rendition's own header fields and key,
+/// no pixels, and a TVL 1010 link naming the atlas key and the rectangle that
+/// holds the pixels.
+struct PackedLinkBody: Sendable {
+    /// The body before packing: `.bitmap` or `.symbolCached`.
+    var member: Rendition.Body
+    /// Top-left corner of the image inside the atlas.
+    var x: UInt32
+    var y: UInt32
+    /// The atlas's nonzero key tokens, ascending by attribute.
+    var atlasKey: [(attribute: UInt16, value: UInt16)]
+}
+
+/// An atlas of packed images (CSI layout 1004, flags 0).
+struct PackedAtlasBody: Sendable {
+    enum Format: Sendable {
+        case bgra8
+        case gray8
+    }
+
+    enum Compression: Sendable {
+        /// Imageset bitmaps (MLEC compression 11).
+        case deepmap2
+        /// App icons (MLEC compression 4).
+        case lzfse
+    }
+
     var width: UInt32
     var height: UInt32
-    /// Interleaved gray+alpha bytes (gray plane zero: template glyphs are
-    /// black; alpha carries the coverage).
-    var pixelsGA: [UInt8]
-    /// The atlas scale factor (1, 2, 3).
-    var scale: UInt16
-    /// Rendition name, e.g. "ZZZZPackedAsset-1.0.1-gamut0".
+    var format: Format
+    var compression: Compression
+    /// Premultiplied BGRA, or interleaved gray+alpha, rows of `width` pixels;
+    /// transparent between the images.
+    var pixels: [UInt8]
+    /// The atlas's dimension1 key token: its number among the atlases that share
+    /// the rest of its key.
+    var dimension1: UInt16
+    /// "ZZZZPackedAsset-<scale>.<opaque>.<monochrome>-gamut<gamut>".
     var renditionName: String
 }
 

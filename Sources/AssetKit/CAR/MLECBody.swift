@@ -23,11 +23,13 @@ import Foundation
 ///   payloadSize       u32  (bytes of compressed payload following)
 ///   payload[]         LZFSE bvx2 stream
 ///
-/// Chunking policy mirrors actool: three chunks of floor(height/3) rows,
-/// plus a fourth chunk carrying the remainder when height does not divide
-/// by three (1024 -> 341/341/341/1; 120 -> 3x40). The GA8/GA16 oracle cars
-/// confirm the four-chunk split for 1024-row icons; CoreUI also accepts a
-/// single chunk, but App Store processing compares against actool's shape.
+/// Chunking policy mirrors actool: one chunk per 8 KiB of pixels, at most
+/// three, of floor(height/chunks) rows, plus a chunk carrying the remainder
+/// (1024 -> 341/341/341/1; 120 -> 3x40; 80 -> 26/26/26/2; 64 -> 32/32).
+/// Under 16 KiB there are no chunks: u32 length and the bare stream follow.
+/// The GA8/GA16 oracle cars confirm the four-chunk split for 1024-row icons;
+/// CoreUI also accepts a single chunk, but App Store processing compares
+/// against actool's shape.
 enum MLECBody {
     /// MLEC body with deepmap2-compressed pixels (compression 11), as actool writes
     /// image bitmaps:
@@ -80,36 +82,46 @@ enum MLECBody {
         return out.data
     }
 
+    /// LZFSE pixels (compression 4). actool splits them into one chunk per 8 KiB, at
+    /// most three, plus a chunk for the rows left over; under 16 KiB it writes the
+    /// stream unchunked (Xcode 26.6: 64x64 ARGB 32/32, 80x80 26/26/26/2, 58x58 and
+    /// 60x60 unchunked; 20x20 used compression 1, which this does not write).
     static func encode(
         width: UInt32,
         height: UInt32,
         bytesPerPixel: UInt32 = 4,
+        bytesPerRow rowStride: Int? = nil,
         opaque: Bool,
         pixels: [UInt8]
     ) -> Data {
-        let bytesPerRow = Int(width) * Int(bytesPerPixel)
-        let rowsPerChunk = height / 3
-        let remainder = height % 3
-        var chunks: [(rows: UInt32, payload: [UInt8])] = []
-        if rowsPerChunk == 0 {
-            // Height 1..2: the three-way split degenerates; one chunk.
-            chunks.append((rows: height, payload: LZFSE.encode(pixels)))
-        } else {
-            for i in 0..<3 {
-                let start = Int(i) * Int(rowsPerChunk) * bytesPerRow
-                let end = start + Int(rowsPerChunk) * bytesPerRow
-                chunks.append((rows: rowsPerChunk, payload: LZFSE.encode(Array(pixels[start..<end]))))
-            }
-            if remainder > 0 {
-                let start = 3 * Int(rowsPerChunk) * bytesPerRow
-                chunks.append((rows: remainder, payload: LZFSE.encode(Array(pixels[start...]))))
-            }
-        }
-
+        // An atlas stores padded rows (`rowStride`); a loose icon stores them unpadded.
+        let bytesPerRow = rowStride ?? Int(width) * Int(bytesPerPixel)
+        let chunkCount = UInt32(min(3, bytesPerRow * Int(height) / 8192))
         var w = ByteWriter()
         w.writeFourCC("MLEC")
+        if chunkCount <= 1 || height < chunkCount {
+            let payload = LZFSE.encode(pixels)
+            w.writeLE(UInt32(opaque ? 2 : 0))
+            w.writeLE(UInt32(4))
+            w.writeLE(UInt32(payload.count))
+            w.write(payload)
+            return w.data
+        }
+        let rowsPerChunk = height / chunkCount
+        let remainder = height % chunkCount
+        var chunks: [(rows: UInt32, payload: [UInt8])] = []
+        for i in 0..<Int(chunkCount) {
+            let start = i * Int(rowsPerChunk) * bytesPerRow
+            let end = start + Int(rowsPerChunk) * bytesPerRow
+            chunks.append((rows: rowsPerChunk, payload: LZFSE.encode(Array(pixels[start..<end]))))
+        }
+        if remainder > 0 {
+            let start = Int(chunkCount) * Int(rowsPerChunk) * bytesPerRow
+            chunks.append((rows: remainder, payload: LZFSE.encode(Array(pixels[start...]))))
+        }
+
         w.writeLE(UInt32(opaque ? 3 : 1))
-        w.writeLE(UInt32(4))                    // bytesPerPixel: constant 4, like actool
+        w.writeLE(UInt32(4))                    // compression 4: LZFSE
         w.writeLE(UInt32(chunks.count))
 
         for chunk in chunks {

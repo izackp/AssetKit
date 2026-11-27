@@ -91,17 +91,18 @@ struct SymbolTemplateTests {
             filename: "markAllAsRead2.svg"
         )
         let prepared = try SymbolRenderer.prepare(for: set, svgRasterizer: RsvgConvertRasterizer())
-        let renditions = SymbolRenderer.renditions(for: [prepared])
-        let cached = renditions.first { rendition in
-            if case .symbolCached(let body) = rendition.body { return body.cachedIndex == 0 && rendition.scale == .x1 }
+        let renditions = AtlasPacker.pack(SymbolRenderer.renditions(for: [prepared]))
+        let cached = try #require(renditions.first { rendition in
+            if case .packedLink(let link) = rendition.body, case .symbolCached(let body) = link.member {
+                return body.cachedIndex == 0 && rendition.scale == .x1
+            }
             return false
-        }!
-        guard case .symbolCached(let body) = cached.body else { fatalError() }
-        let ours = CSIWriter.symbolCached(body: body, scaleFactor: 100)
+        })
+        guard case .packedLink(let body) = cached.body else { fatalError() }
+        let ours = CSIWriter.packedLink(body: body, scaleFactor: 100)
         let apple = try Data(contentsOf: Self.fixture.appendingPathComponent("apple-cached-s1-i0.csi.bin"))
         #expect(ours.count == apple.count)
-        // Fully byte-identical: the single-shelf width-desc atlas layout
-        // reproduces Apple's placements for this template.
+        // Fully byte-identical, atlas placement included.
         #expect([UInt8](ours) == [UInt8](apple))
     }
 
@@ -113,16 +114,17 @@ struct SymbolTemplateTests {
             filename: "markAllAsRead2.svg"
         )
         let prepared = try SymbolRenderer.prepare(for: set, svgRasterizer: RsvgConvertRasterizer())
-        let renditions = SymbolRenderer.renditions(for: [prepared])
-        let packed = renditions.first { if case .symbolPacked = $0.body { return true } else { return false } }!
-        guard case .symbolPacked(let body) = packed.body else { fatalError() }
-        let data = CSIWriter.symbolPacked(body: body, scaleFactor: 100)
+        let renditions = AtlasPacker.pack(SymbolRenderer.renditions(for: [prepared]))
+        let packed = try #require(renditions.first { if case .packedAtlas = $0.body { return true } else { return false } })
+        guard case .packedAtlas(let body) = packed.body else { fatalError() }
+        let data = CSIWriter.packedAtlas(body: body, scaleFactor: 100)
         let bytes = [UInt8](data)
         // header: layout 1004 at offset 36, pixelFormat 'GA8 ' at 24
         #expect(bytes[24..<28] == [0x20, 0x38, 0x41, 0x47])
-        #expect(body.pixelsGA.count == Int(body.width * body.height) * 2)
+        #expect(bytes[36] == 0xEC && bytes[37] == 0x03)
+        #expect(body.pixels.count == Int(body.width * body.height) * 2)
         // alpha plane has ink: the glyph covers part of the atlas
-        #expect(body.pixelsGA.indices.contains { $0 % 2 == 1 && body.pixelsGA[$0] > 0 })
+        #expect(body.pixels.indices.contains { $0 % 2 == 1 && body.pixels[$0] > 0 })
         #expect(data.count > 184)
     }
 

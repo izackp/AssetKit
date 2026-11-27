@@ -38,50 +38,6 @@ enum SymbolRenderer {
     /// (0x3FBE2FFA, 0x3F94C000).
     static let leftMarginPoints = Float(bitPattern: 0x3FBE2FFA)
     static let rightMarginPoints = Float(bitPattern: 0x3F94C000)
-    /// Largest atlas dimension App Store processing accepted in this
-    /// program: 2078x442 (the per-set IceCubes atlases of 54834467 and
-    /// dbad43f2). A 4454x442 single-shelf atlas (upload eb830d06) stayed in
-    /// PROCESSING for hours while the same catalog in per-set atlases
-    /// processed in minutes, so shelves wrap before reaching 2048 px.
-    static let maxAtlasShelfWidth: UInt32 = 2048
-
-    /// Atlas layout for the cached bitmaps of one scale: shelves widest
-    /// first with 2 px padding, wrapping to a new row at
-    /// `maxAtlasShelfWidth` — Apple's atlases are multi-row (the IceCubes
-    /// 2-set 1x atlas places six sprites in two shelves, 62x44), and the
-    /// single-shelf width of a whole catalog overflows the size processing
-    /// accepts. The full-NNW single-set shape (60x34, placements
-    /// (2,2)/(24,2)/(43,2)...) is unchanged: one shelf, widest first. Ties
-    /// break by input index so the layout is deterministic.
-    static func atlasLayout(dims: [(width: UInt32, height: UInt32)])
-        -> (placements: [(x: UInt32, y: UInt32)], atlasWidth: UInt32, atlasHeight: UInt32)
-    {
-        let pad: UInt32 = 2
-        let order = dims.indices.sorted {
-            (dims[$0].width, $0) > (dims[$1].width, $1)
-        }
-        var x = pad
-        var y = pad
-        var placements = [(x: UInt32, y: UInt32)](
-            repeating: (0, 0), count: dims.count)
-        var rowHeight: UInt32 = 0
-        var maxHeight: UInt32 = 0
-        var maxRowWidth: UInt32 = 0
-        for i in order {
-            if x > pad, x + dims[i].width > maxAtlasShelfWidth {
-                maxRowWidth = max(maxRowWidth, x)
-                y += rowHeight + pad
-                x = pad
-                rowHeight = 0
-            }
-            placements[i] = (x, y)
-            x += dims[i].width + pad
-            rowHeight = max(rowHeight, dims[i].height)
-            maxHeight = max(maxHeight, y + rowHeight)
-        }
-        return (placements, max(maxRowWidth, x), maxHeight + pad)
-    }
-
     /// One `.symbolset` prepared for atlas assembly: the set's vector
     /// renditions plus, per scale factor (1, 2, 3) and cached point size,
     /// the rasterized gray-alpha sprite.
@@ -190,22 +146,13 @@ enum SymbolRenderer {
             identifier: identifier, sprites: sprites)
     }
 
-    /// Renditions for every `.symbolset` in the catalog. Apple packs the
-    /// cached bitmaps into ONE ZZZZPackedAsset atlas per scale for the
-    /// whole catalog (NNW oracle: one atlas per scale), and its car order
-    /// puts the atlas first inside each scale group ([atlas, vectors,
-    /// cached] at 1x, [atlas, cached] at 2x/3x). CoreUI resolves the packed
-    /// key (element 9, part 181, identifier 0) to the first rendition in
-    /// the car, so per-set atlases under the same key left every sprite of
-    /// the other sets out of bounds whenever a narrower atlas came first —
-    /// the sorted catalog walk of 98ff033 flipped IceCubes into exactly
-    /// that order and App Store processing never finished (upload f3a1784f;
-    /// the same car with the pair order swapped went VALID).
+    /// Renditions for every `.symbolset` in the catalog: the vectors, then the
+    /// cached bitmaps per scale. `CARWriter` packs the cached bitmaps into
+    /// atlases (`AtlasPacker`), as actool does with every small image.
     static func renditions(for sets: [PreparedSymbolSet]) -> [Rendition] {
         var out: [Rendition] = []
         let scaleNames = [1: Scale.x1, 2: Scale.x2, 3: Scale.x3]
         for (factorIndex, factor) in [1, 2, 3].enumerated() {
-            // One shelf across every set's sprites at this scale.
             let dims = sets.enumerated().flatMap { setIndex, set in
                 set.sprites[factorIndex].indices.map { index in
                     (setIndex: setIndex, cachedIndex: index,
@@ -214,42 +161,12 @@ enum SymbolRenderer {
                 }
             }
             guard !dims.isEmpty else { continue }
-            let layout = atlasLayout(dims: dims.map { (width: $0.width, height: $0.height) })
-            var atlas = [UInt8](repeating: 0, count: Int(layout.atlasWidth * layout.atlasHeight * 2))
-            for (slot, sprite) in dims.enumerated() {
-                let place = layout.placements[slot]
-                let plane = sets[sprite.setIndex].sprites[factorIndex][sprite.cachedIndex].plane
-                for row in 0..<Int(sprite.height) {
-                    for col in 0..<Int(sprite.width) {
-                        let src = (row * Int(sprite.width) + col) * 2
-                        let dst = ((Int(place.y) + row) * Int(layout.atlasWidth)
-                            + Int(place.x) + col) * 2
-                        atlas[dst] = plane[src]
-                        atlas[dst + 1] = plane[src + 1]
-                    }
-                }
-            }
-            // Apple's car order inside each scale group: the atlas first.
-            let packed = SymbolPackedBody(
-                width: layout.atlasWidth,
-                height: layout.atlasHeight,
-                pixelsGA: atlas,
-                scale: UInt16(factor),
-                renditionName: "ZZZZPackedAsset-\(factor).0.1-gamut0"
-            )
-            out.append(Rendition(
-                name: packed.renditionName,
-                idiom: .universal,
-                scale: scaleNames[factor]!,
-                deploymentTarget: deploymentTargetToken,
-                body: .symbolPacked(packed)
-            ))
             if factor == 1 {
                 for prepared in sets {
                     out.append(contentsOf: prepared.vectors)
                 }
             }
-            for (index, sprite) in dims.enumerated() {
+            for sprite in dims {
                 let set = sets[sprite.setIndex]
                 let cached = SymbolCachedBody(
                     glyphWeight: regularWeightToken,
@@ -258,8 +175,7 @@ enum SymbolRenderer {
                     identifier: set.identifier,
                     width: sprite.width,
                     height: sprite.height,
-                    atlasX: layout.placements[index].x,
-                    atlasY: layout.placements[index].y,
+                    pixelsGA: set.sprites[factorIndex][sprite.cachedIndex].plane,
                     renditionName: set.filename
                 )
                 out.append(Rendition(

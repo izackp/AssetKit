@@ -13,6 +13,9 @@ struct RenditionKey: Hashable, Sendable {
     var idiom: UInt16
     var subtype: UInt16
     var dimension2: UInt16
+    /// Nonzero only on an atlas of packed images: its number among the atlases
+    /// that share the rest of its key.
+    var dimension1: UInt16 = 0
     var displayGamut: UInt16
     var identifier: UInt16
     var element: UInt16
@@ -90,13 +93,19 @@ struct RenditionKey: Hashable, Sendable {
             // Dimension2 is the Glyph Cached Index: the rank of this
             // entry's point size among the vector's available sizes.
             self.dimension2 = body.cachedIndex
-        case .symbolPacked:
-            // Packed cache atlas: its own element category (9), generic
-            // image part, no identifier, no glyph tokens.
+        case .packedLink(let body):
+            // A packed image keeps the key it had before packing.
+            var member = rendition
+            member.body = body.member
+            self = RenditionKey(rendition: member)
+        case .packedAtlas(let body):
+            // Atlas: its own element category (9), generic image part, no
+            // identifier, numbered in dimension1.
             self.element = 9
             self.part = Part.image.rawValue
             self.identifier = 0
             self.dimension2 = 0
+            self.dimension1 = body.dimension1
         case .bitmap(let body):
             self.element = Element.bitmap.rawValue
             switch body.kind {
@@ -207,25 +216,30 @@ struct RenditionKey: Hashable, Sendable {
     /// actool 27.0.
     func encode(format: [AttributeID]) -> Data {
         var w = ByteWriter()
-        for attribute in format {
+        for token in tokens(format: format) { w.writeLE(token) }
+        return w.data
+    }
+
+    /// The key's tokens, one per attribute of `format`.
+    func tokens(format: [AttributeID]) -> [UInt16] {
+        format.map { attribute in
             switch attribute {
-            case .appearance: w.writeLE(appearance)
-            case .localization: w.writeLE(localization)
-            case .scale: w.writeLE(scale)
-            case .idiom: w.writeLE(idiom)
-            case .subtype: w.writeLE(subtype)
-            case .dimension2: w.writeLE(dimension2)
-            case .dimension1: w.writeLE(UInt16(0))
-            case .deploymentTarget: w.writeLE(deploymentTarget)
-            case .glyphWeight: w.writeLE(glyphWeight)
-            case .glyphSize: w.writeLE(glyphSize)
-            case .displayGamut: w.writeLE(displayGamut)
-            case .identifier: w.writeLE(identifier)
-            case .element: w.writeLE(element)
-            case .part: w.writeLE(part)
+            case .appearance: appearance
+            case .localization: localization
+            case .scale: scale
+            case .idiom: idiom
+            case .subtype: subtype
+            case .dimension2: dimension2
+            case .dimension1: dimension1
+            case .deploymentTarget: deploymentTarget
+            case .glyphWeight: glyphWeight
+            case .glyphSize: glyphSize
+            case .displayGamut: displayGamut
+            case .identifier: identifier
+            case .element: element
+            case .part: part
             }
         }
-        return w.data
     }
 
     /// Decodes a key packed in `v1KeyFormat` order. Returns nil for other

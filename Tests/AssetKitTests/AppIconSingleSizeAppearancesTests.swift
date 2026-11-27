@@ -252,9 +252,11 @@ struct AppIconSingleSizeAppearancesTests {
         #expect(u32(small, 12) == 3)
         #expect(u32(small, 28) == 40) // first KCBC chunkHeight
 
-        // Degenerate height 1 -> single chunk.
+        // Under 16 KiB the stream is not chunked: flags without bit 0, then the
+        // compression, the stream length and the stream.
         let tiny = MLECBody.encode(width: 1, height: 1, opaque: false, pixels: [0, 0, 0, 0])
-        #expect(u32(tiny, 12) == 1)
+        #expect(u32(tiny, 4) == 0)
+        #expect(Int(u32(tiny, 12)) == tiny.count - 16)
     }
 
     @Test("Colorless content compiles to GA8 gray gamma 22; colored stays ARGB")

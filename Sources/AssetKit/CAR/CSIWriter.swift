@@ -8,25 +8,32 @@ import Foundation
 /// (`MLECBody` for bitmaps, `DWAREnvelope` for preserved-source, an inline
 /// COLR block for color).
 enum CSIWriter {
-    static func bitmap(name: String, body: BitmapBody, scaleFactor: UInt32) -> Data {
-        let fourCCBytes = Array(body.pixelFormat.fourCC.utf8)
-        // LE multi-char constant: the first string char lands in the HIGH
-        // byte, so the on-disk field reads the string reversed ("ARGB" is
-        // stored as 0x41524742, bytes 'B','G','R','A').
+    /// LE multi-char constant: the first string char lands in the HIGH
+    /// byte, so the on-disk field reads the string reversed ("ARGB" is
+    /// stored as 0x41524742, bytes 'B','G','R','A').
+    static func pixelFormatCode(_ fourCC: String) -> UInt32 {
         var pixelFormat: UInt32 = 0
-        for (index, byte) in fourCCBytes.prefix(4).enumerated() {
+        for (index, byte) in Array(fourCC.utf8).prefix(4).enumerated() {
             pixelFormat |= UInt32(byte) << (8 * (3 - index))
         }
-        // Gray renditions carry actool's gray color-space ids regardless of
-        // the body's RGB space: GA8 is gray gamma 22 (2), GA16 is extended
-        // gray (6). Verified against the NNW oracle CSI headers.
-        let colorSpace: UInt32
+        return pixelFormat
+    }
+
+    /// Gray renditions carry actool's gray color-space ids regardless of
+    /// the body's RGB space: GA8 is gray gamma 22 (2), GA16 is extended
+    /// gray (6). Verified against the NNW oracle CSI headers.
+    static func colorSpace(of body: BitmapBody) -> UInt32 {
         switch body.pixelFormat {
-        case .bgra8: colorSpace = UInt32(body.colorSpaceID)
-        case .gray8: colorSpace = 2
-        case .gray16: colorSpace = 6
-        case .argb16: colorSpace = 4
+        case .bgra8: return UInt32(body.colorSpaceID)
+        case .gray8: return 2
+        case .gray16: return 6
+        case .argb16: return 4
         }
+    }
+
+    static func bitmap(name: String, body: BitmapBody, scaleFactor: UInt32) -> Data {
+        let pixelFormat = pixelFormatCode(body.pixelFormat.fourCC)
+        let colorSpace = colorSpace(of: body)
         // actool compresses imageset bitmaps with deepmap2 and app icons with LZFSE.
         let deepmap2: Deepmap2.Format?
         switch (body.kind, body.pixelFormat) {
@@ -67,7 +74,40 @@ enum CSIWriter {
                 pixels: body.pixelsBGRA
             )
         }
+        let header = CSIHeader.encode(
+            renditionFlags: renditionFlags(of: body),
+            width: body.width,
+            height: body.height,
+            scaleFactor: scaleFactor,
+            pixelFormat: pixelFormat,
+            colorSpace: colorSpace,
+            layout: .bitmapIcon,
+            name: body.renditionName,
+            tvlLength: UInt32(tvl.count),
+            bitmapCount: 1,
+            renditionLength: UInt32(payload.count)
+        )
+        return header + tvl + payload
+    }
 
+    /// A symbol cache entry left out of every atlas (the only one of its group):
+    /// a loose GA8 bitmap with the cache entry's flags (0x04). No Apple sample of
+    /// this case; actool packs every cache entry that has a partner.
+    static func symbolCached(body: SymbolCachedBody, scaleFactor: UInt32) -> Data {
+        bitmap(name: body.renditionName, body: BitmapBody(
+            width: body.width,
+            height: body.height,
+            pixelsBGRA: body.pixelsGA,
+            colorSpaceID: 2,
+            kind: .image,
+            pixelFormat: .gray8,
+            derivedFromVector: true,
+            renderingIntent: .original,
+            renditionName: body.renditionName
+        ), scaleFactor: scaleFactor)
+    }
+
+    static func renditionFlags(of body: BitmapBody) -> UInt32 {
         // Native-bitmap category bit (0x10): set for `.image`, cleared for
         // `.appIcon`.
         //
@@ -93,33 +133,16 @@ enum CSIWriter {
         case .original: intentBits = 0x0
         case .automatic, .unspecified: intentBits = 0x10
         }
-        let renditionFlags: UInt32
         if body.derivedFromVector {
-            renditionFlags = 0x4
+            return 0x4
                 | intentBits
                 | (body.preservesVectorRepresentation ? 0x100 : 0)
-        } else {
-            // A PNG in a preserving imageset carries 0x100 as well (Xcode 26.6,
-            // Capture QR capture-logo-txt.png: 0x110).
-            renditionFlags = (body.kind == .image)
-                ? intentBits | (body.preservesVectorRepresentation ? 0x100 : 0)
-                : 0x00
         }
-
-        let header = CSIHeader.encode(
-            renditionFlags: renditionFlags,
-            width: body.width,
-            height: body.height,
-            scaleFactor: scaleFactor,
-            pixelFormat: pixelFormat,
-            colorSpace: colorSpace,
-            layout: .bitmapIcon,
-            name: body.renditionName,
-            tvlLength: UInt32(tvl.count),
-            bitmapCount: 1,
-            renditionLength: UInt32(payload.count)
-        )
-        return header + tvl + payload
+        // A PNG in a preserving imageset carries 0x100 as well (Xcode 26.6,
+        // Capture QR capture-logo-txt.png: 0x110).
+        return (body.kind == .image)
+            ? intentBits | (body.preservesVectorRepresentation ? 0x100 : 0)
+            : 0x00
     }
 
     /// Preserved-source rendition for `.svg` and `.jpg`. The CSI header is
@@ -251,39 +274,50 @@ enum CSIWriter {
         return header + tvl + envelope
     }
 
-    /// Symbol-set cached bitmap (layout 1003, pixelFormat 'GA8 ', flags
-    /// 0x04, gray gamma 22). No inline pixels: the body is only the TVL
-    /// chain, whose 1010 link keys the packed atlas that holds the pixels.
-    static func symbolCached(body: SymbolCachedBody, scaleFactor: UInt32) -> Data {
-        // The atlas link's key pairs are the packed rendition's nonzero key
-        // tokens (element 9 — the packed category, not the bitmap 85 —
-        // part, scale, deployment target), ascending.
-        let linkKeyPairs: [(UInt16, UInt16)] = [
-            (UInt16(AttributeID.element.rawValue), 9),
-            (UInt16(AttributeID.part.rawValue), RenditionKey.Part.image.rawValue),
-            (UInt16(AttributeID.scale.rawValue), scaleFactor == 300 ? 3 : (scaleFactor == 200 ? 2 : 1)),
-            (UInt16(AttributeID.deploymentTarget.rawValue), 5),
-        ]
+    /// A packed image (layout 1003): the header the image had loose (flags,
+    /// size, pixel format, color space, name) with no body; the 1010 link keys
+    /// the atlas and places the image in it (Capture QR, Xcode 26.6: 199 of 199).
+    static func packedLink(body: PackedLinkBody, scaleFactor: UInt32) -> Data {
+        let width: UInt32, height: UInt32, flags: UInt32, pixelFormat: UInt32, colorSpace: UInt32
+        let name: String, linkedLayout: UInt16
+        switch body.member {
+        case .bitmap(let bitmap):
+            (width, height) = (bitmap.width, bitmap.height)
+            flags = renditionFlags(of: bitmap)
+            pixelFormat = pixelFormatCode(bitmap.pixelFormat.fourCC)
+            colorSpace = Self.colorSpace(of: bitmap)
+            name = bitmap.renditionName
+            linkedLayout = UInt16(CSIHeader.Layout.bitmapIcon.rawValue)
+        case .symbolCached(let cached):
+            // Symbol cache entries: gray gamma 22 GA8, flags 0x04, link layout 0.
+            (width, height) = (cached.width, cached.height)
+            flags = 0x04
+            pixelFormat = CSIHeader.pixelFormatGray8
+            colorSpace = 2
+            name = cached.renditionName
+            linkedLayout = 0
+        default:
+            preconditionFailure("only bitmaps and symbol cache entries are packed")
+        }
         let tvl = CSITVL.encode([
-            .bitmapDescriptor(width: body.width, height: body.height),
-            .destRect(width: body.width, height: body.height),
+            .bitmapDescriptor(width: width, height: height),
+            .destRect(width: width, height: height),
             .symbolLink(
-                x: body.atlasX, y: body.atlasY,
-                width: body.width, height: body.height,
-                keyPairs: linkKeyPairs
+                x: body.x, y: body.y, width: width, height: height,
+                layout: linkedLayout, keyPairs: body.atlasKey.map { ($0.attribute, $0.value) }
             ),
             .sliceScale,
             .bitmapFlag,
         ])
         let header = CSIHeader.encode(
-            renditionFlags: 0x04,
-            width: body.width,
-            height: body.height,
+            renditionFlags: flags,
+            width: width,
+            height: height,
             scaleFactor: scaleFactor,
-            pixelFormat: CSIHeader.pixelFormatGray8,
-            colorSpace: 2,
+            pixelFormat: pixelFormat,
+            colorSpace: colorSpace,
             layout: .symbolCache,
-            name: body.renditionName,
+            name: name,
             tvlLength: UInt32(tvl.count),
             bitmapCount: 1,
             renditionLength: 0
@@ -291,31 +325,49 @@ enum CSIWriter {
         return header + tvl
     }
 
-    /// Symbol-set packed cache atlas (layout 1004, pixelFormat 'GA8 ',
-    /// flags 0): header dims are the atlas size and the body is a dmp2
-    /// pixel record like any GA8 bitmap.
-    static func symbolPacked(body: SymbolPackedBody, scaleFactor: UInt32) -> Data {
+    /// An atlas of packed images (layout 1004, flags 0): a 1001 entry of zeros,
+    /// the 32-byte-aligned stride of the drawing buffer, and the pixels as a
+    /// loose image of the same kind stores them, deepmap2 for imageset bitmaps
+    /// and LZFSE for app icons (Capture QR, Xcode 26.6: 29 of 29).
+    static func packedAtlas(body: PackedAtlasBody, scaleFactor: UInt32) -> Data {
+        let gray = body.format == .gray8
+        let opaque = gray
+            ? stride(from: 1, to: body.pixels.count, by: 2).allSatisfy { body.pixels[$0] == 0xFF }
+            : stride(from: 3, to: body.pixels.count, by: 4).allSatisfy { body.pixels[$0] == 0xFF }
+        let bytesPerRow = (body.width * (gray && opaque ? 2 : 4) + 31) & ~31
         let tvl = CSITVL.encode([
-            .bitmapDescriptor(width: body.width, height: body.height),
+            .atlasDescriptor,
             .sliceScale,
             .bitmapFlag,
-            .bytesPerRow(width: body.width, bytesPerPixel: 2),
+            .bytesPerRow(width: bytesPerRow, bytesPerPixel: 1),
         ])
-        let payload = MLECBody.encode(
-            width: body.width,
-            height: body.height,
-            bytesPerPixel: 2,
-            // Unchanged from the verified symbol oracle shape (flags 3).
-            opaque: true,
-            pixels: body.pixelsGA
-        )
+        let payload: Data
+        switch body.compression {
+        case .deepmap2:
+            payload = MLECBody.encodeDeepmap2(
+                width: body.width, height: body.height, format: gray ? .gray8 : .bgra8,
+                opaque: opaque, pixels: body.pixels)
+        case .lzfse:
+            // LZFSE keeps the drawing buffer's rows, padding included (Capture QR:
+            // a 44 px icon atlas holds 192-byte rows).
+            let rowBytes = Int(body.width) * (gray ? 2 : 4)
+            var padded = [UInt8](repeating: 0, count: Int(bytesPerRow) * Int(body.height))
+            for row in 0..<Int(body.height) {
+                padded.replaceSubrange(
+                    row * Int(bytesPerRow)..<row * Int(bytesPerRow) + rowBytes,
+                    with: body.pixels[row * rowBytes..<(row + 1) * rowBytes])
+            }
+            payload = MLECBody.encode(
+                width: body.width, height: body.height, bytesPerPixel: gray ? 2 : 4,
+                bytesPerRow: Int(bytesPerRow), opaque: opaque, pixels: padded)
+        }
         let header = CSIHeader.encode(
             renditionFlags: 0,
             width: body.width,
             height: body.height,
             scaleFactor: scaleFactor,
-            pixelFormat: CSIHeader.pixelFormatGray8,
-            colorSpace: 2,
+            pixelFormat: gray ? CSIHeader.pixelFormatGray8 : pixelFormatCode("ARGB"),
+            colorSpace: gray ? 2 : 1,
             layout: .symbolPacked,
             name: body.renditionName,
             tvlLength: UInt32(tvl.count),

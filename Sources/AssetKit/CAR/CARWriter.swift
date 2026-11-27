@@ -30,6 +30,15 @@ struct CARWriter: Sendable {
     var macSchema = false
 
     func write() throws -> Data {
+        // actool numbers the asset names together, moving a name whose hash
+        // collides with an earlier one's (`FacetKeys.identifiers(for:)`).
+        let identifiers = FacetKeys.identifiers(for: renditions.map(\.name))
+        return try FacetKeys.$resolvedIdentifiers.withValue(identifiers) {
+            try write(renditions: AtlasPacker.pack(renditions))
+        }
+    }
+
+    private func write(renditions: [Rendition]) throws -> Data {
         var bom = BOMWriter()
 
         let layout = CARLayout(renditions: renditions)
@@ -216,12 +225,12 @@ struct CARWriter: Sendable {
     /// BITMAPKEYS entries: inline u32 key = NameIdentifier (big-endian 4
     /// bytes), value = the 52/48-byte descriptor. Color-only assets produce
     /// no row.
-    private func bitmapEntries(layout: CARLayout, keyFormat: [AttributeID]) -> [(key: Data, value: Data)] {
-        layout.assets.compactMap { asset in
+    private func bitmapEntries(layout: CARLayout, keyFormat: [AttributeID]) -> [(key: Data, value: Data)] {        layout.assets.compactMap { asset in
             guard let descriptor = BitmapKeys.descriptor(
                 forAsset: asset.name,
                 renditions: asset.renditions,
-                keyFormat: keyFormat
+                keyFormat: keyFormat,
+                macSchema: macSchema
             ) else { return nil }
             let identifier = UInt32(FacetKeys.nameHash(asset.name) & 0xFFFF)
             return (key: Data([
@@ -243,9 +252,12 @@ struct CARWriter: Sendable {
         case .symbolCached(let body):
             let scaleFactor = UInt32(rendition.scale?.factor ?? 1) * 100
             return CSIWriter.symbolCached(body: body, scaleFactor: scaleFactor)
-        case .symbolPacked(let body):
+        case .packedLink(let body):
             let scaleFactor = UInt32(rendition.scale?.factor ?? 1) * 100
-            return CSIWriter.symbolPacked(body: body, scaleFactor: scaleFactor)
+            return CSIWriter.packedLink(body: body, scaleFactor: scaleFactor)
+        case .packedAtlas(let body):
+            let scaleFactor = UInt32(rendition.scale?.factor ?? 1) * 100
+            return CSIWriter.packedAtlas(body: body, scaleFactor: scaleFactor)
         case .multiSized(let body):
             return CSIWriter.multiSized(name: rendition.name, body: body)
         case .color(let body):

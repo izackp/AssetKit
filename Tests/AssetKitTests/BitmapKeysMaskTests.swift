@@ -54,7 +54,7 @@ struct BitmapKeysMaskTests {
         func cached(scale: Scale, index: UInt16) -> Rendition {
             let body = SymbolCachedBody(
                 glyphWeight: 4, glyphSize: 2, cachedIndex: index, identifier: 1, width: 1, height: 1,
-                renditionName: "rocket.svg")
+                pixelsGA: [0, 0], renditionName: "rocket.svg")
             return Rendition(
                 name: "rocket", idiom: .universal, scale: scale, deploymentTarget: 5, body: .symbolCached(body))
         }

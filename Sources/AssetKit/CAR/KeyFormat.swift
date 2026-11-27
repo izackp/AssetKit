@@ -95,6 +95,13 @@ enum KeyFormat {
     /// source:)` returns nil for every name), so the mac build must carry
     /// the extra token.
     static func format(for renditions: [Rendition], macSchema: Bool = false) -> [AttributeID] {
+        // A packed image keys as the image it was.
+        let renditions = renditions.map { rendition in
+            guard case .packedLink(let link) = rendition.body else { return rendition }
+            var member = rendition
+            member.body = link.member
+            return member
+        }
         let usesIconIndex = renditions.contains { rendition in
             if case .bitmap(let body) = rendition.body, body.kind == .appIcon {
                 return true
@@ -118,7 +125,14 @@ enum KeyFormat {
         if usesIconIndex { used.insert(.dimension2) }
         if usesAppearance { used.insert(.appearance) }
         if usesGamut { used.insert(.displayGamut) }
-        if macSchema { used.insert(.dimension1) }
+        // Atlases number themselves in dimension1. A catalog whose atlases all
+        // carry 0 there leaves the slot out (Apple symbol oracle: one atlas per
+        // scale, 12 attributes).
+        let numbersAtlases = renditions.contains {
+            if case .packedAtlas(let atlas) = $0.body { return atlas.dimension1 != 0 }
+            return false
+        }
+        if macSchema || numbersAtlases { used.insert(.dimension1) }
         // Symbol renditions widen the tuple with their weight, size, and
         // deployment-target slots (Apple symbol oracle: a symbol-only
         // catalog keys 12 attributes; the full NNW catalog 14 once the

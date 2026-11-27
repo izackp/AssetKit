@@ -23,10 +23,10 @@ struct CARLayout {
     let usedAppearances: Set<UInt16>
 
     init(renditions: [Rendition]) {
-        // Packed symbol atlases belong to no facet: Apple emits no
-        // FACETKEYS or BITMAPKEYS row for them.
+        // Atlases belong to no facet: Apple emits no FACETKEYS or BITMAPKEYS
+        // row for them.
         let facetRenditions = renditions.filter { rendition in
-            if case .symbolPacked = rendition.body { return false }
+            if case .packedAtlas = rendition.body { return false }
             return true
         }
         let grouped = Dictionary(grouping: facetRenditions, by: \.name)
@@ -60,13 +60,16 @@ struct CARLayout {
             case .image: return .image
             }
         case .color: return .color
-        case .symbolPacked: return .image
         // Symbol-set renditions classify the asset as a symbol facet
         // (element 85 / part 181 plus the deployment-target pair).
         case .symbolVector, .symbolCached: return .symbol
-        // The packed atlas belongs to no facet (no BITMAPKEYS row of its
-        // own in the Apple oracles).
-        case .symbolPacked: return .image
+        // A packed image belongs to the facet it had loose.
+        case .packedLink(let link):
+            var member = rendition
+            member.body = link.member
+            return facetKind(for: member)
+        // The atlas belongs to no facet (filtered out above).
+        case .packedAtlas: return .image
         // MultiSized containers share the appicon facet — they are part of
         // the same asset and only ever accompany .appIcon bitmap renditions,
         // which classify the facet first anyway.

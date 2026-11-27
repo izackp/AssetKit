@@ -38,14 +38,18 @@ enum TVLEntry {
     /// per pixel (4 for ARGB/GA16, 2 for GA8).
     case bytesPerRow(width: UInt32, bytesPerPixel: UInt32)
 
-    /// Type 1010 (50-byte value): symbol-cache link to the packed atlas.
-    /// `x`/`y`/`width`/`height` place this cache entry's bitmap inside the
-    /// atlas; the trailing key pairs (ascending attribute id, nonzero
-    /// tokens of the packed rendition's key) let CoreUI resolve the atlas
-    /// by key. Apple symbol oracle: (1, 9), (2, 181), (12, scale), (25, 5)
-    /// with a (0, 0) terminator.
+    /// Type 1010: a packed image's link to its atlas (symbol cache entries and
+    /// packed imageset bitmaps alike).
+    /// `x`/`y`/`width`/`height` place the image inside the atlas; the trailing
+    /// key pairs (ascending attribute id, nonzero tokens of the atlas's key) let
+    /// CoreUI resolve the atlas by key. Apple symbol oracle: (1, 9), (2, 181),
+    /// (12, scale), (25, 5) with a (0, 0) terminator; an imageset atlas adds
+    /// (8, dimension1) when nonzero.
     case symbolLink(
-        x: UInt32, y: UInt32, width: UInt32, height: UInt32, keyPairs: [(UInt16, UInt16)])
+        x: UInt32, y: UInt32, width: UInt32, height: UInt32, layout: UInt16, keyPairs: [(UInt16, UInt16)])
+
+    /// Type 1001 as an atlas carries it: `(1, 0, 0, 0, 0)` (Capture QR, Xcode 26.6).
+    case atlasDescriptor
 
     /// Type 1018: symbol font metrics. `pointSize` is the reference size
     /// (17); the floats are baseline, capline, 0, left margin, right
@@ -76,6 +80,11 @@ enum TVLEntry {
             w.writeLE(UInt32(0))
             w.writeLE(width)
             w.writeLE(height)
+        case .atlasDescriptor:
+            w.writeLE(UInt32(1001))
+            w.writeLE(UInt32(20))
+            w.writeLE(UInt32(1))
+            w.writeZeros(16)
         case .destRect(let width, let height):
             w.writeLE(UInt32(1003))
             w.writeLE(UInt32(28))
@@ -107,20 +116,22 @@ enum TVLEntry {
             // ARGB and GA16, 2048 for GA8 at 1024 px). The MLEC chunks hold
             // unpadded rows, and Apple's decoder reads them with this value.
             w.writeLE(width * bytesPerPixel)
-        case .symbolLink(let x, let y, let width, let height, let keyPairs):
+        case .symbolLink(let x, let y, let width, let height, let layout, let keyPairs):
             w.writeLE(UInt32(1010))
             w.writeLE(UInt32(4 + 4 + 16 + 2 + 4 + keyPairs.count * 4 + 4))
             // 'INLK' as an LE multi-char constant (file bytes K,L,N,I), the
             // same convention as CTSI. Version, atlas placement, then the
-            // inline key: u16 flags, u32 key-data length (pairs + (0,0)
-            // terminator), ascending (attribute, value) pairs.
+            // inline key: u16 layout of the linked image (12 for an imageset
+            // bitmap, 0 for a symbol's cached bitmap: Capture QR, Xcode 26.6),
+            // u32 key-data length (pairs + (0,0) terminator), ascending
+            // (attribute, value) pairs.
             w.writeLE(UInt32(0x494E4C4B))
             w.writeLE(UInt32(0))
             w.writeLE(x)
             w.writeLE(y)
             w.writeLE(width)
             w.writeLE(height)
-            w.writeLE(UInt16(0))
+            w.writeLE(layout)
             w.writeLE(UInt32(keyPairs.count * 4 + 4))
             for (attribute, value) in keyPairs {
                 w.writeLE(attribute)

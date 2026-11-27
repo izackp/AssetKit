@@ -23,12 +23,21 @@ struct BytesPerRowTests {
         return nil
     }
 
-    @Test("Packed GA8 atlas of width 118 carries stride 236, not 240")
+    /// An atlas is deepmap2-compressed like a loose image and records the same
+    /// 32-byte-aligned drawing-buffer stride (Capture QR, Xcode 26.6: 29 of 29).
+    @Test("Atlas strides are 32-byte aligned, 4 bytes per pixel unless opaque gray")
     func packedAtlasStride() throws {
-        let body = SymbolPackedBody(
-            width: 118, height: 25, pixelsGA: [UInt8](repeating: 0, count: 118 * 25 * 2), scale: 1,
-            renditionName: "ZZZZPackedAsset-1.0.1-gamut0")
-        #expect(stride(in: CSIWriter.symbolPacked(body: body, scaleFactor: 100)) == 236)
+        func csi(_ format: PackedAtlasBody.Format, alpha: UInt8) -> Data {
+            let bpp = format == .gray8 ? 2 : 4
+            var px = [UInt8](repeating: 0, count: 118 * 25 * bpp)
+            for i in Swift.stride(from: bpp - 1, to: px.count, by: bpp) { px[i] = alpha }
+            return CSIWriter.packedAtlas(body: PackedAtlasBody(
+                width: 118, height: 25, format: format, compression: .deepmap2, pixels: px,
+                dimension1: 0, renditionName: "ZZZZPackedAsset-1.0.1-gamut0"), scaleFactor: 100)
+        }
+        #expect(stride(in: csi(.gray8, alpha: 0)) == 480)
+        #expect(stride(in: csi(.gray8, alpha: 255)) == 256)
+        #expect(stride(in: csi(.bgra8, alpha: 0)) == 480)
     }
 
     @Test("LZFSE (app icon) BGRA bitmap of width 3 carries stride 12, not 16")

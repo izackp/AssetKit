@@ -31,6 +31,8 @@ enum BitmapKeys {
         /// renditions. Tokens of 32 or more have no bit and are skipped, except the
         /// device subtypes Apple maps to a bit of their own.
         var masks: [UInt32]
+        /// A `--platform macosx` car: the dimension1 slot carries the scale mask.
+        var macSchema = false
 
         var keyTokenCount: Int { keyFormat.count }
 
@@ -56,8 +58,9 @@ enum BitmapKeys {
             for i in 0..<slots {
                 let attribute = keyFormat[i + 3]
                 // macOS symbols key dimension1 at token 0 but Apple's NNW Mac
-                // oracle writes the scale mask there.
-                w.writeLE(attribute == .dimension1 ? scaleMask : masks[i + 3])
+                // oracle writes the scale mask there. An iOS car writes the
+                // mask (Capture QR, Xcode 26.6: 1 for every asset).
+                w.writeLE(attribute == .dimension1 && macSchema ? scaleMask : masks[i + 3])
             }
             for _ in 0..<3 {
                 w.writeLE(UInt32(0xFFFFFFFF))
@@ -81,13 +84,14 @@ enum BitmapKeys {
     static func descriptor(
         forAsset name: String,
         renditions: [Rendition],
-        keyFormat: [AttributeID]
+        keyFormat: [AttributeID],
+        macSchema: Bool = false
     ) -> Descriptor? {
         let hasDescribableRendition = renditions.contains { rendition in
             if rendition.iconComposerSource { return true }
             switch rendition.body {
-            case .bitmap, .preservedSource, .color, .symbolVector, .symbolCached: return true
-            case .symbolPacked, .multiSized, .namedGradient, .iconGroup, .iconImageStack: return false
+            case .bitmap, .preservedSource, .color, .symbolVector, .symbolCached, .packedLink: return true
+            case .packedAtlas, .multiSized, .namedGradient, .iconGroup, .iconImageStack: return false
             }
         }
         guard hasDescribableRendition else { return nil }
@@ -108,6 +112,6 @@ enum BitmapKeys {
                 }
             }
         }
-        return Descriptor(keyFormat: keyFormat, masks: masks)
+        return Descriptor(keyFormat: keyFormat, masks: masks, macSchema: macSchema)
     }
 }
